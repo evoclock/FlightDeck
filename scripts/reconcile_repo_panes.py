@@ -160,14 +160,18 @@ def next_action(row):
     return as_bullets(actions) if actions else 'Nothing right now.'
 
 
-def current_facts(row):
+def current_facts(row, cfg):
+    lanes = S.read_json(S.cache_path(cfg, 'ci-lane-set.json'), {}) or {}
+    lane = (lanes.get('repos') or {}).get(row.get('repo'), 'unknown')
+    lane = lane if lane in {'selected', 'full'} and not row.get('error') else 'unknown'
+    ci = f'CI: {lane}'
     if row.get('error'):
-        return as_bullets([f"Evidence unavailable ({row['error']})", f"last checked {row.get('collected_at') or 'unknown'}."])
+        return as_bullets([ci, f"Evidence unavailable ({row['error']})", f"last checked {row.get('collected_at') or 'unknown'}."])
     prs = row.get('open_prs', [])
     drafts = sum(bool(p.get('draft')) and actionable(p) for p in prs)
     ready = sum(not p.get('draft') and actionable(p) for p in prs)
     failing = sum(p.get('checks') == 'failure' for p in prs)
-    bits = [f'{drafts} draft PRs green, {ready} ready, {failing} failing, {len(prs) - drafts - ready - failing} pending/unknown']
+    bits = [ci, f'{drafts} draft PRs green, {ready} ready, {failing} failing, {len(prs) - drafts - ready - failing} pending/unknown']
     commits = row.get('commits') or {}
     branch = row.get('default_branch', 'main')
     bits.append(f"{commits.get('count', 0)} commits on {branch} since {row.get('since') or 'unknown'}")
@@ -188,7 +192,7 @@ def streams(data, rows, cfg, now):
     result = []
     for row in rows:
         name, bot = row['repo'], mapping.get(row['repo'])
-        current = current_facts(row)
+        current = current_facts(row, cfg)
         note = next((r for r in reports if r.get('agent') == bot and S.parse_time(r.get('at'))
                      and datetime.timedelta(0) <= now - S.parse_time(r['at']) <= datetime.timedelta(hours=24)), None)
         if note and note.get('current'):
@@ -200,7 +204,7 @@ def streams(data, rows, cfg, now):
     return mapping
 
 
-def priorities(data, rows, mapping):
+def priorities(data, rows, mapping, cfg):
     old = data.get('priorities') or []
     blocks = []
     known = [dict(p, repo=r['repo']) for r in rows for p in r.get('open_prs', []) + r.get('closed_prs', [])]
@@ -232,7 +236,7 @@ def priorities(data, rows, mapping):
             items.extend({'text': f"{name}: branch {b['name']} without a PR ({b.get('last_commit_at') or 'unknown'})",
                           'state': 'current', 'src': 'repo-evidence'} for b in row.get('branches', []))
             if not items:
-                items.append({'text': current_facts(row).removeprefix('- '), 'state': 'current', 'src': 'repo-evidence'})
+                items.append({'text': current_facts(row, cfg).removeprefix('- '), 'state': 'current', 'src': 'repo-evidence'})
         blocks.append({'stream': name, 'area': mapping.get(name) or row.get('visibility'), 'items': items + ladder})
     data['priorities'] = blocks
 
@@ -309,7 +313,7 @@ def reconcile(data, cfg, now=None, selected=PANES):
     if 'streams' in selected:
         mapping = streams(data, rows, cfg, now)
     if 'priorities' in selected:
-        priorities(data, rows, mapping)
+        priorities(data, rows, mapping, cfg)
     if 'steps' in selected:
         reconcile_decisions(data, cfg, now)
         steps(data, rows, now)
