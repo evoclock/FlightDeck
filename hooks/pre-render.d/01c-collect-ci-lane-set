@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+cd "$(dirname "$0")/../.." || exit 1
+python3 scripts/collect_ci_lane_set.py || echo 'warning: CI lane-set unavailable' >&2
+exit 0
